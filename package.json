@@ -1,0 +1,18 @@
+{
+  "name": "open-source-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node-RED 订单编排 + 独立 FastAPI 库存服务（课程实验06）",
+  "license": "MIT",
+  "scripts": {
+    "start": "node ./node_modules/node-red/red.js --userDir ./data/node-red --settings ./settings.js ./flows/orders.json",
+    "start:baseline": "node ./node_modules/node-red/red.js --userDir ./data/node-red --settings ./settings.js ./flows/baseline.json",
+    "gen:flows": "python -m scripts.gen_flows"
+  },
+  "dependencies": {
+    "node-red": "5.0.7"
+  },
+  "engines": {
+    "node": ">=22.9"
+  }
+}
