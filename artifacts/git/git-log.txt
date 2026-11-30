@@ -1,0 +1,6 @@
+﻿* cebe58a (HEAD -> feature/order-workflow) docs: add readme api spec autonomy record and experiment report
+* a5b93b9 chore: add init start and test scripts
+* 8ffa71d test: add 28 pytest cases covering contract idempotency fault and orchestration
+* c03594c feat(workflow): add node-red orchestration page and generated flows
+* 8f0abed feat(service): add inventory service with transactions idempotency and limits
+* a95e199 chore: initialize project scaffold with pinned node-red
