@@ -1,0 +1,64 @@
+[
+  {
+    "id": "tab-baseline",
+    "type": "tab",
+    "label": "基线",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "b-in-health",
+    "type": "http in",
+    "z": "tab-baseline",
+    "name": "GET /health",
+    "url": "/health",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 120,
+    "wires": [
+      [
+        "b-change"
+      ]
+    ]
+  },
+  {
+    "id": "b-change",
+    "type": "change",
+    "z": "tab-baseline",
+    "name": "设置 status=ok",
+    "rules": [
+      {
+        "t": "set",
+        "p": "payload",
+        "pt": "msg",
+        "to": "{\"status\":\"ok\",\"flow\":\"baseline\"}",
+        "tot": "json"
+      }
+    ],
+    "action": "",
+    "property": "",
+    "from": "",
+    "to": "",
+    "reg": false,
+    "x": 380,
+    "y": 120,
+    "wires": [
+      [
+        "b-res"
+      ]
+    ]
+  },
+  {
+    "id": "b-res",
+    "type": "http response",
+    "z": "tab-baseline",
+    "name": "返回 JSON",
+    "statusCode": "",
+    "headers": {},
+    "x": 600,
+    "y": 120,
+    "wires": []
+  }
+]

@@ -1,0 +1,4 @@
+﻿origin	https://github.com/will13245/open_sourceSystem.git (fetch)
+origin	https://github.com/will13245/open_sourceSystem.git (push)
+upstream	https://github.com/node-red/node-red.git (fetch)
+upstream	https://github.com/node-red/node-red.git (push)
