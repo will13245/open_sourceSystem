@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物资领用申请</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --card: #ffffff;
+    --line: #e3e6ef;
+    --text: #1f2330;
+    --muted: #6b7280;
+    --brand: #2f6fed;
+    --ok: #15803d;
+    --warn: #b45309;
+    --err: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px; margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 200px; }
+  label { font-size: 12px; color: var(--muted); }
+  input, select, button {
+    font: inherit; padding: 9px 11px;
+    border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  }
+  button {
+    background: var(--brand); color: #fff; border: 0; cursor: pointer;
+  }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .toolbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f2f5ff; }
+  .msg { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; }
+  .msg.ok { display: block; background: #ecfdf3; color: var(--ok); }
+  .msg.warn { display: block; background: #fffbeb; color: var(--warn); }
+  .msg.err { display: block; background: #fef2f2; color: var(--err); }
+  .meta { color: var(--muted); font-size: 12px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>物资领用申请</h1>
+  <p class="sub">Node-RED 编排 + 独立库存服务；库存与预留记录由服务端 SQLite 持久化。</p>
+
+  <section class="card">
+    <div class="row">
+      <div class="field">
+        <label for="request-id">请求编号（request_id）</label>
+        <input id="request-id" placeholder="例如 s2026001-001" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="sku">商品</label>
+        <select id="sku"></select>
+      </div>
+      <div class="field" style="max-width:140px">
+        <label for="quantity">数量</label>
+        <input id="quantity" type="number" min="1" value="1">
+      </div>
+      <div class="field" style="max-width:160px; justify-content:flex-end">
+        <button id="submit">提交申请</button>
+      </div>
+    </div>
+    <div id="result" class="msg"></div>
+    <p class="meta" id="rule-meta"></p>
+  </section>
+
+  <section class="card">
+    <div class="toolbar">
+      <div class="field" style="max-width:200px">
+        <label for="filter">按状态筛选</label>
+        <select id="filter">
+          <option value="">全部</option>
+          <option value="reserved">reserved</option>
+        </select>
+      </div>
+      <button id="refresh" style="background:#4b5563">刷新列表</button>
+    </div>
+    <table>
+      <thead>
+        <tr><th>请求编号</th><th>商品</th><th>数量</th><th>状态</th><th>剩余库存</th><th>规则版本</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="meta">点击任意一行查看详情。</p>
+  </section>
+
+  <section class="card" id="detail-card" style="display:none">
+    <h2 style="font-size:16px;margin:0 0 10px">记录详情</h2>
+    <pre id="detail"></pre>
+  </section>
+</div>
+
+<script>
+(function () {
+  var submitBtn = document.getElementById("submit");
+  var resultBox = document.getElementById("result");
+  var skuSelect = document.getElementById("sku");
+  var qtyInput = document.getElementById("quantity");
+  var idInput = document.getElementById("request-id");
+  var filterSelect = document.getElementById("filter");
+  var rowsBody = document.getElementById("rows");
+  var detailCard = document.getElementById("detail-card");
+  var detailBox = document.getElementById("detail");
+  var ruleMeta = document.getElementById("rule-meta");
+
+  function newRequestId() {
+    var stamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+    return "req-" + stamp;
+  }
+
+  function show(kind, text) {
+    resultBox.className = "msg " + kind;
+    resultBox.textContent = text;
+  }
+
+  function setBusy(busy) {
+    submitBtn.disabled = busy;
+    submitBtn.textContent = busy ? "提交中…" : "提交申请";
+  }
+
+  function loadProducts() {
+    return fetch("/api/products").then(function (r) { return r.json(); }).then(function (data) {
+      skuSelect.textContent = "";
+      (data.items || []).forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item.sku;
+        option.textContent = item.sku + " · " + item.name + "（库存 " + item.stock + "）";
+        skuSelect.appendChild(option);
+      });
+    });
+  }
+
+  function loadRules() {
+    return fetch("/api/rules").then(function (r) { return r.json(); }).then(function (data) {
+      var parts = (data.items || []).map(function (rule) {
+        return rule.category + " ≤ " + rule.max_quantity;
+      });
+      ruleMeta.textContent = "规则版本 v" + data.version + "｜单次上限：" + parts.join("，");
+    }).catch(function () {
+      ruleMeta.textContent = "规则信息加载失败。";
+    });
+  }
+
+  function loadReservations() {
+    var status = filterSelect.value;
+    var url = "/api/reservations" + (status ? "?status=" + encodeURIComponent(status) : "");
+    return fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+      rowsBody.textContent = "";
+      (data.items || []).forEach(function (item) {
+        var tr = document.createElement("tr");
+        [item.request_id, item.sku, String(item.quantity), item.status,
+         String(item.remaining_stock), "v" + item.rule_version].forEach(function (value) {
+          var td = document.createElement("td");
+          td.textContent = value;
+          tr.appendChild(td);
+        });
+        tr.addEventListener("click", function () { showDetail(item.request_id); });
+        rowsBody.appendChild(tr);
+      });
+    });
+  }
+
+  function showDetail(requestId) {
+    fetch("/api/reservations/" + encodeURIComponent(requestId)).then(function (r) {
+      return r.json();
+    }).then(function (data) {
+      detailCard.style.display = "block";
+      detailBox.textContent = JSON.stringify(data, null, 2);
+    });
+  }
+
+  submitBtn.addEventListener("click", function () {
+    var requestId = (idInput.value || "").trim() || newRequestId();
+    idInput.value = requestId;
+    var payload = {
+      request_id: requestId,
+      sku: skuSelect.value,
+      quantity: Number(qtyInput.value)
+    };
+    setBusy(true);
+    fetch("/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (response) {
+      return response.json().then(function (body) {
+        return { status: response.status, body: body };
+      });
+    }).then(function (outcome) {
+      if (outcome.status === 200) {
+        var data = outcome.body;
+        show("ok", "申请成功：" + data.sku + " × " + data.quantity +
+             "，剩余库存 " + data.remaining_stock +
+             (data.idempotent_replay ? "（重复请求，未重复扣减）" : ""));
+      } else if (outcome.status === 409) {
+        show("warn", "业务拒绝（409）：" + describe(outcome.body));
+      } else if (outcome.status === 502 || outcome.status === 503) {
+        show("err", "依赖服务不可用（" + outcome.status + "）：" + describe(outcome.body));
+      } else {
+        show("err", "请求失败（" + outcome.status + "）：" + describe(outcome.body));
+      }
+      return loadReservations();
+    }).catch(function (error) {
+      show("err", "网络异常：" + String(error && error.message || error));
+    }).finally(function () {
+      setBusy(false);
+    });
+  });
+
+  function describe(body) {
+    if (!body) { return "无响应内容"; }
+    if (body.error) {
+      var code = body.error.code || "error";
+      var message = body.error.message || "";
+      return code + (message ? "｜" + message : "");
+    }
+    return JSON.stringify(body);
+  }
+
+  document.getElementById("refresh").addEventListener("click", loadReservations);
+  filterSelect.addEventListener("change", loadReservations);
+
+  idInput.value = newRequestId();
+  loadProducts().then(loadReservations).then(loadRules);
+})();
+</script>
+</body>
+</html>

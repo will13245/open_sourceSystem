@@ -1,0 +1,459 @@
+[
+  {
+    "id": "tab-orders",
+    "type": "tab",
+    "label": "订单工作流",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "n-in-orders",
+    "type": "http in",
+    "z": "tab-orders",
+    "name": "POST /api/orders",
+    "url": "/api/orders",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 120,
+    "wires": [
+      [
+        "n-validate"
+      ]
+    ]
+  },
+  {
+    "id": "n-validate",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "校验订单",
+    "func": "const p = msg.payload || {};\nconst order = {\n    request_id: typeof p.request_id === \"string\" ? p.request_id.trim() : \"\",\n    sku: typeof p.sku === \"string\" ? p.sku.trim().toUpperCase() : \"\",\n    quantity: p.quantity\n};\nconst errors = [];\nif (!/^[A-Za-z0-9_-]{4,40}$/.test(order.request_id)) {\n    errors.push(\"request_id 只允许字母/数字/下划线/连字符，长度 4-40\");\n}\nif (!/^[A-Z]{2,20}$/.test(order.sku)) {\n    errors.push(\"sku 必须是 2-20 位大写字母\");\n}\nif (!Number.isInteger(order.quantity) || order.quantity < 1 || order.quantity > 1000) {\n    errors.push(\"quantity 必须是 1-1000 的整数\");\n}\nmsg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nif (errors.length) {\n    msg.statusCode = 400;\n    msg.payload = { error: { code: \"invalid_request\", message: errors.join(\"; \") } };\n    return [null, msg];\n}\nmsg.order = order;\nreturn [msg, null];\n",
+    "outputs": 2,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 340,
+    "y": 120,
+    "wires": [
+      [
+        "n-prepare-reserve"
+      ],
+      [
+        "n-bad"
+      ]
+    ]
+  },
+  {
+    "id": "n-prepare-reserve",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "准备调用库存服务",
+    "func": "const order = msg.order;\nmsg.method = \"POST\";\nmsg.url = \"http://127.0.0.1:8001/reserve\";\nmsg.headers = { \"content-type\": \"application/json\" };\nmsg.payload = JSON.stringify(order);\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 560,
+    "y": 100,
+    "wires": [
+      [
+        "n-req-reserve"
+      ]
+    ]
+  },
+  {
+    "id": "n-req-reserve",
+    "type": "http request",
+    "z": "tab-orders",
+    "name": "POST /reserve（5s 超时）",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "reqTimeout": 5000,
+    "x": 800,
+    "y": 100,
+    "wires": [
+      [
+        "n-switch"
+      ]
+    ]
+  },
+  {
+    "id": "n-switch",
+    "type": "switch",
+    "z": "tab-orders",
+    "name": "按状态码分支",
+    "property": "statusCode",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "eq",
+        "v": "200",
+        "vt": "num"
+      },
+      {
+        "t": "eq",
+        "v": "409",
+        "vt": "num"
+      },
+      {
+        "t": "else"
+      }
+    ],
+    "checkall": "false",
+    "repair": false,
+    "outputs": 3,
+    "x": 1040,
+    "y": 100,
+    "wires": [
+      [
+        "n-branch-ok"
+      ],
+      [
+        "n-branch-conflict"
+      ],
+      [
+        "n-branch-fail"
+      ]
+    ]
+  },
+  {
+    "id": "n-branch-ok",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "成功响应",
+    "func": "msg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nmsg.payload = Object.assign({ handled_by: \"node-red\" }, msg.payload);\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1240,
+    "y": 40,
+    "wires": [
+      [
+        "n-res-orders"
+      ]
+    ]
+  },
+  {
+    "id": "n-branch-conflict",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "业务拒绝（409）",
+    "func": "msg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nmsg.payload = Object.assign({ handled_by: \"node-red\", business_reject: true }, msg.payload);\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1240,
+    "y": 120,
+    "wires": [
+      [
+        "n-res-orders"
+      ]
+    ]
+  },
+  {
+    "id": "n-branch-fail",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "依赖/其他失败",
+    "func": "msg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nif (!msg.payload || !msg.payload.error) {\n    msg.payload = {\n        error: {\n            code: \"upstream_failure\",\n            message: \"库存服务返回异常状态 \" + msg.statusCode\n        }\n    };\n}\nmsg.payload.dependency = \"inventory-service\";\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1240,
+    "y": 200,
+    "wires": [
+      [
+        "n-res-orders"
+      ]
+    ]
+  },
+  {
+    "id": "n-res-orders",
+    "type": "http response",
+    "z": "tab-orders",
+    "name": "返回订单结果",
+    "statusCode": "",
+    "headers": {},
+    "x": 1440,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "n-bad",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "参数错误（400）",
+    "func": "return msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 560,
+    "y": 300,
+    "wires": [
+      [
+        "n-res-bad"
+      ]
+    ]
+  },
+  {
+    "id": "n-res-bad",
+    "type": "http response",
+    "z": "tab-orders",
+    "name": "返回参数错误",
+    "statusCode": "",
+    "headers": {},
+    "x": 800,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "n-catch",
+    "type": "catch",
+    "z": "tab-orders",
+    "name": "捕获节点异常",
+    "scope": null,
+    "uncaught": false,
+    "x": 140,
+    "y": 400,
+    "wires": [
+      [
+        "n-catch-fn"
+      ]
+    ]
+  },
+  {
+    "id": "n-catch-fn",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "异常分类（502）",
+    "func": "msg.statusCode = 502;\nmsg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nmsg.payload = {\n    error: {\n        code: \"workflow_error\",\n        message: \"工作流节点异常：\" + String((msg.error && msg.error.message) || \"unknown\")\n    }\n};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 400,
+    "wires": [
+      [
+        "n-res-catch"
+      ]
+    ]
+  },
+  {
+    "id": "n-res-catch",
+    "type": "http response",
+    "z": "tab-orders",
+    "name": "返回依赖错误",
+    "statusCode": "",
+    "headers": {},
+    "x": 620,
+    "y": 400,
+    "wires": []
+  },
+  {
+    "id": "n-in-page",
+    "type": "http in",
+    "z": "tab-orders",
+    "name": "GET /orders",
+    "url": "/orders",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 520,
+    "wires": [
+      [
+        "n-page"
+      ]
+    ]
+  },
+  {
+    "id": "n-page",
+    "type": "template",
+    "z": "tab-orders",
+    "name": "订单页面",
+    "field": "payload",
+    "fieldType": "msg",
+    "format": "handlebars",
+    "syntax": "mustache",
+    "template": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>物资领用申请</title>\n<style>\n  :root {\n    --bg: #f6f7fb;\n    --card: #ffffff;\n    --line: #e3e6ef;\n    --text: #1f2330;\n    --muted: #6b7280;\n    --brand: #2f6fed;\n    --ok: #15803d;\n    --warn: #b45309;\n    --err: #b91c1c;\n  }\n  * { box-sizing: border-box; }\n  body {\n    margin: 0; padding: 24px;\n    font-family: -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;\n    background: var(--bg); color: var(--text);\n  }\n  .wrap { max-width: 980px; margin: 0 auto; }\n  h1 { font-size: 22px; margin: 0 0 4px; }\n  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }\n  .card {\n    background: var(--card); border: 1px solid var(--line);\n    border-radius: 10px; padding: 18px; margin-bottom: 16px;\n  }\n  .row { display: flex; gap: 12px; flex-wrap: wrap; }\n  .field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 200px; }\n  label { font-size: 12px; color: var(--muted); }\n  input, select, button {\n    font: inherit; padding: 9px 11px;\n    border: 1px solid var(--line); border-radius: 8px; background: #fff;\n  }\n  button {\n    background: var(--brand); color: #fff; border: 0; cursor: pointer;\n  }\n  button:disabled { opacity: .55; cursor: not-allowed; }\n  .toolbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }\n  table { width: 100%; border-collapse: collapse; font-size: 13px; }\n  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }\n  th { color: var(--muted); font-weight: 500; }\n  tbody tr { cursor: pointer; }\n  tbody tr:hover { background: #f2f5ff; }\n  .msg { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; }\n  .msg.ok { display: block; background: #ecfdf3; color: var(--ok); }\n  .msg.warn { display: block; background: #fffbeb; color: var(--warn); }\n  .msg.err { display: block; background: #fef2f2; color: var(--err); }\n  .meta { color: var(--muted); font-size: 12px; }\n  pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; }\n</style>\n</head>\n<body>\n<div class=\"wrap\">\n  <h1>物资领用申请</h1>\n  <p class=\"sub\">Node-RED 编排 + 独立库存服务；库存与预留记录由服务端 SQLite 持久化。</p>\n\n  <section class=\"card\">\n    <div class=\"row\">\n      <div class=\"field\">\n        <label for=\"request-id\">请求编号（request_id）</label>\n        <input id=\"request-id\" placeholder=\"例如 s2026001-001\" autocomplete=\"off\">\n      </div>\n      <div class=\"field\">\n        <label for=\"sku\">商品</label>\n        <select id=\"sku\"></select>\n      </div>\n      <div class=\"field\" style=\"max-width:140px\">\n        <label for=\"quantity\">数量</label>\n        <input id=\"quantity\" type=\"number\" min=\"1\" value=\"1\">\n      </div>\n      <div class=\"field\" style=\"max-width:160px; justify-content:flex-end\">\n        <button id=\"submit\">提交申请</button>\n      </div>\n    </div>\n    <div id=\"result\" class=\"msg\"></div>\n    <p class=\"meta\" id=\"rule-meta\"></p>\n  </section>\n\n  <section class=\"card\">\n    <div class=\"toolbar\">\n      <div class=\"field\" style=\"max-width:200px\">\n        <label for=\"filter\">按状态筛选</label>\n        <select id=\"filter\">\n          <option value=\"\">全部</option>\n          <option value=\"reserved\">reserved</option>\n        </select>\n      </div>\n      <button id=\"refresh\" style=\"background:#4b5563\">刷新列表</button>\n    </div>\n    <table>\n      <thead>\n        <tr><th>请求编号</th><th>商品</th><th>数量</th><th>状态</th><th>剩余库存</th><th>规则版本</th></tr>\n      </thead>\n      <tbody id=\"rows\"></tbody>\n    </table>\n    <p class=\"meta\">点击任意一行查看详情。</p>\n  </section>\n\n  <section class=\"card\" id=\"detail-card\" style=\"display:none\">\n    <h2 style=\"font-size:16px;margin:0 0 10px\">记录详情</h2>\n    <pre id=\"detail\"></pre>\n  </section>\n</div>\n\n<script>\n(function () {\n  var submitBtn = document.getElementById(\"submit\");\n  var resultBox = document.getElementById(\"result\");\n  var skuSelect = document.getElementById(\"sku\");\n  var qtyInput = document.getElementById(\"quantity\");\n  var idInput = document.getElementById(\"request-id\");\n  var filterSelect = document.getElementById(\"filter\");\n  var rowsBody = document.getElementById(\"rows\");\n  var detailCard = document.getElementById(\"detail-card\");\n  var detailBox = document.getElementById(\"detail\");\n  var ruleMeta = document.getElementById(\"rule-meta\");\n\n  function newRequestId() {\n    var stamp = new Date().toISOString().replace(/[-:T.Z]/g, \"\").slice(0, 14);\n    return \"req-\" + stamp;\n  }\n\n  function show(kind, text) {\n    resultBox.className = \"msg \" + kind;\n    resultBox.textContent = text;\n  }\n\n  function setBusy(busy) {\n    submitBtn.disabled = busy;\n    submitBtn.textContent = busy ? \"提交中…\" : \"提交申请\";\n  }\n\n  function loadProducts() {\n    return fetch(\"/api/products\").then(function (r) { return r.json(); }).then(function (data) {\n      skuSelect.textContent = \"\";\n      (data.items || []).forEach(function (item) {\n        var option = document.createElement(\"option\");\n        option.value = item.sku;\n        option.textContent = item.sku + \" · \" + item.name + \"（库存 \" + item.stock + \"）\";\n        skuSelect.appendChild(option);\n      });\n    });\n  }\n\n  function loadRules() {\n    return fetch(\"/api/rules\").then(function (r) { return r.json(); }).then(function (data) {\n      var parts = (data.items || []).map(function (rule) {\n        return rule.category + \" ≤ \" + rule.max_quantity;\n      });\n      ruleMeta.textContent = \"规则版本 v\" + data.version + \"｜单次上限：\" + parts.join(\"，\");\n    }).catch(function () {\n      ruleMeta.textContent = \"规则信息加载失败。\";\n    });\n  }\n\n  function loadReservations() {\n    var status = filterSelect.value;\n    var url = \"/api/reservations\" + (status ? \"?status=\" + encodeURIComponent(status) : \"\");\n    return fetch(url).then(function (r) { return r.json(); }).then(function (data) {\n      rowsBody.textContent = \"\";\n      (data.items || []).forEach(function (item) {\n        var tr = document.createElement(\"tr\");\n        [item.request_id, item.sku, String(item.quantity), item.status,\n         String(item.remaining_stock), \"v\" + item.rule_version].forEach(function (value) {\n          var td = document.createElement(\"td\");\n          td.textContent = value;\n          tr.appendChild(td);\n        });\n        tr.addEventListener(\"click\", function () { showDetail(item.request_id); });\n        rowsBody.appendChild(tr);\n      });\n    });\n  }\n\n  function showDetail(requestId) {\n    fetch(\"/api/reservations/\" + encodeURIComponent(requestId)).then(function (r) {\n      return r.json();\n    }).then(function (data) {\n      detailCard.style.display = \"block\";\n      detailBox.textContent = JSON.stringify(data, null, 2);\n    });\n  }\n\n  submitBtn.addEventListener(\"click\", function () {\n    var requestId = (idInput.value || \"\").trim() || newRequestId();\n    idInput.value = requestId;\n    var payload = {\n      request_id: requestId,\n      sku: skuSelect.value,\n      quantity: Number(qtyInput.value)\n    };\n    setBusy(true);\n    fetch(\"/api/orders\", {\n      method: \"POST\",\n      headers: { \"content-type\": \"application/json\" },\n      body: JSON.stringify(payload)\n    }).then(function (response) {\n      return response.json().then(function (body) {\n        return { status: response.status, body: body };\n      });\n    }).then(function (outcome) {\n      if (outcome.status === 200) {\n        var data = outcome.body;\n        show(\"ok\", \"申请成功：\" + data.sku + \" × \" + data.quantity +\n             \"，剩余库存 \" + data.remaining_stock +\n             (data.idempotent_replay ? \"（重复请求，未重复扣减）\" : \"\"));\n      } else if (outcome.status === 409) {\n        show(\"warn\", \"业务拒绝（409）：\" + describe(outcome.body));\n      } else if (outcome.status === 502 || outcome.status === 503) {\n        show(\"err\", \"依赖服务不可用（\" + outcome.status + \"）：\" + describe(outcome.body));\n      } else {\n        show(\"err\", \"请求失败（\" + outcome.status + \"）：\" + describe(outcome.body));\n      }\n      return loadReservations();\n    }).catch(function (error) {\n      show(\"err\", \"网络异常：\" + String(error && error.message || error));\n    }).finally(function () {\n      setBusy(false);\n    });\n  });\n\n  function describe(body) {\n    if (!body) { return \"无响应内容\"; }\n    if (body.error) {\n      var code = body.error.code || \"error\";\n      var message = body.error.message || \"\";\n      return code + (message ? \"｜\" + message : \"\");\n    }\n    return JSON.stringify(body);\n  }\n\n  document.getElementById(\"refresh\").addEventListener(\"click\", loadReservations);\n  filterSelect.addEventListener(\"change\", loadReservations);\n\n  idInput.value = newRequestId();\n  loadProducts().then(loadReservations).then(loadRules);\n})();\n</script>\n</body>\n</html>\n",
+    "output": "str",
+    "x": 360,
+    "y": 520,
+    "wires": [
+      [
+        "n-res-page"
+      ]
+    ]
+  },
+  {
+    "id": "n-res-page",
+    "type": "http response",
+    "z": "tab-orders",
+    "name": "返回页面",
+    "statusCode": "",
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "x": 600,
+    "y": 520,
+    "wires": []
+  },
+  {
+    "id": "n-in-api1",
+    "type": "http in",
+    "z": "tab-orders",
+    "name": "GET /api/:resource",
+    "url": "/api/:resource",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 660,
+    "wires": [
+      [
+        "n-build1"
+      ]
+    ]
+  },
+  {
+    "id": "n-build1",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "构造上游 URL",
+    "func": "const query = msg.req.query || {};\nconst qs = new URLSearchParams(query).toString();\nconst target = msg.req.path.replace(/^\\/api/, \"\");\nmsg.url = \"http://127.0.0.1:8001\" + target + (qs ? \"?\" + qs : \"\");\nmsg.method = \"GET\";\nmsg.headers = {};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 660,
+    "wires": [
+      [
+        "n-req-api"
+      ]
+    ]
+  },
+  {
+    "id": "n-in-api2",
+    "type": "http in",
+    "z": "tab-orders",
+    "name": "GET /api/:resource/:id",
+    "url": "/api/:resource/:id",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 760,
+    "wires": [
+      [
+        "n-build2"
+      ]
+    ]
+  },
+  {
+    "id": "n-build2",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "构造上游 URL（带 id）",
+    "func": "const query = msg.req.query || {};\nconst qs = new URLSearchParams(query).toString();\nconst target = msg.req.path.replace(/^\\/api/, \"\");\nmsg.url = \"http://127.0.0.1:8001\" + target + (qs ? \"?\" + qs : \"\");\nmsg.method = \"GET\";\nmsg.headers = {};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 760,
+    "wires": [
+      [
+        "n-req-api"
+      ]
+    ]
+  },
+  {
+    "id": "n-req-api",
+    "type": "http request",
+    "z": "tab-orders",
+    "name": "GET 库存服务",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 640,
+    "y": 700,
+    "wires": [
+      [
+        "n-pass-api"
+      ]
+    ]
+  },
+  {
+    "id": "n-pass-api",
+    "type": "function",
+    "z": "tab-orders",
+    "name": "透传响应",
+    "func": "msg.headers = { \"content-type\": \"application/json; charset=utf-8\" };\nif (msg.payload === undefined || msg.payload === null || msg.payload === \"\") {\n    msg.payload = { error: { code: \"empty_response\", message: \"库存服务返回空响应\" } };\n}\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 10,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 860,
+    "y": 700,
+    "wires": [
+      [
+        "n-res-api"
+      ]
+    ]
+  },
+  {
+    "id": "n-res-api",
+    "type": "http response",
+    "z": "tab-orders",
+    "name": "返回查询结果",
+    "statusCode": "",
+    "headers": {},
+    "x": 1080,
+    "y": 700,
+    "wires": []
+  }
+]
